@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DisneyAPI Dashboard — TDR 待ち時間・DPA・天気・予測</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button, a.btn {
+      background: #1d4ed8;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.9rem;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    button.secondary, a.btn.secondary { background: var(--card); border: 1px solid var(--border); color: var(--text); }
+    button.active { background: var(--accent); color: #0f172a; font-weight: 700; }
+    main { max-width: 1240px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .badge.ok { background: rgba(52,211,153,0.18); color: var(--ok); }
+    .badge.danger { background: rgba(248,113,113,0.18); color: var(--danger); }
+    .badge.warn { background: rgba(251,191,36,0.18); color: var(--warn); }
+    .muted { color: var(--muted); font-size: 0.86rem; }
+    img.chart { width: 100%; border-radius: 8px; background: #fff; margin-top: 8px; }
+    footer { text-align: center; padding: 16px; color: var(--muted); font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>DisneyAPI Dashboard</h1>
+      <div class="muted">東京ディズニーリゾート 待ち時間・グラフ・DPA・昨日の売り切れ時間・天気・予測</div>
+    </div>
+    <div class="controls">
+      <button id="btn-tdl" class="active" onclick="selectPark('tdl')">東京ディズニーランド (TDL)</button>
+      <button id="btn-tds" class="secondary" onclick="selectPark('tds')">東京ディズニーシー (TDS)</button>
+      <button class="secondary" onclick="syncNow()">今すぐ同期</button>
+      <a class="btn secondary" href="/docs" target="_blank">Swagger API Docs</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid-2">
+      <section class="card">
+        <h2>舞浜の天気 &amp; パーク影響</h2>
+        <div id="weather-box" class="muted">読み込み中...</div>
+      </section>
+      <section class="card">
+        <h2>昨日のDPA売り切れ時間（なくなった時間）</h2>
+        <div id="yesterday-dpa-box" class="muted">読み込み中...</div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>待ち時間推移グラフ (PNG)</h2>
+        <img id="history-chart" class="chart" alt="待ち時間推移グラフ" />
+      </section>
+      <section class="card">
+        <h2>予想待ち時間カーブ (PNG)</h2>
+        <img id="prediction-chart" class="chart" alt="予想待ち時間カーブ" />
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>現在のDPA販売状況</h2>
+        <div id="dpa-box" class="muted">読み込み中...</div>
+      </section>
+      <section class="card">
+        <h2>現在の予想待ち時間 (天気・曜日補正)</h2>
+        <div id="pred-box" class="muted">読み込み中...</div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>現在の待ち時間一覧</h2>
+      <div id="wait-box" class="muted">読み込み中...</div>
+    </section>
+  </main>
+
+  <footer>
+    Powered by <a href="https://www.themeparks.wiki/" target="_blank" style="color:#38bdf8;">ThemeParks.wiki</a>
+    &amp; <a href="https://open-meteo.com/" target="_blank" style="color:#38bdf8;">Open-Meteo.com</a>
+  </footer>
+
+  <script>
+    let currentPark = 'tdl';
+
+    function selectPark(park) {
+      currentPark = park;
+      document.getElementById('btn-tdl').className = park === 'tdl' ? 'active' : 'secondary';
+      document.getElementById('btn-tds').className = park === 'tds' ? 'active' : 'secondary';
+      loadAll();
+    }
+
+    async function syncNow() {
+      await fetch(`/api/v1/collector/sync?park=${currentPark}`, { method: 'POST' });
+      await loadAll();
+    }
+
+    async function loadAll() {
+      const ts = Date.now();
+      document.getElementById('history-chart').src = `/api/v1/parks/${currentPark}/wait-times/graph.png?top_n=6&t=${ts}`;
+      document.getElementById('prediction-chart').src = `/api/v1/parks/${currentPark}/predictions/graph.png?top_n=5&t=${ts}`;
+
+      // Weather
+      try {
+        const w = await (await fetch('/api/v1/weather?days=3')).json();
+        document.getElementById('weather-box').innerHTML = `
+          <div><strong>${w.current.weather_ja}</strong> / 気温 ${w.current.temperature_c ?? '-'}℃ (体感 ${w.current.apparent_temperature_c ?? '-'}℃) / 風速 ${w.current.wind_speed_ms ?? '-'} m/s</div>
+          <p class="muted" style="margin:6px 0 10px;">${w.advisory.summary_ja}</p>
+          <table><thead><tr><th>日付</th><th>天気</th><th>最高/最低</th><th>降水確率</th></tr></thead><tbody>
+            ${w.daily.map(d => `<tr><td>${d.date}</td><td>${d.weather_ja}</td><td>${d.temp_max_c ?? '-'} / ${d.temp_min_c ?? '-'}℃</td><td>${d.precipitation_probability_max_pct ?? '-'}%</td></tr>`).join('')}
+          </tbody></table>`;
+      } catch (e) { document.getElementById('weather-box').textContent = '天気データの取得に失敗しました'; }
+
+      // Yesterday DPA sold-out
+      try {
+        const yd = await (await fetch(`/api/v1/dpa/sold-out/yesterday?park=${currentPark}`)).json();
+        if (!yd.records.length) {
+          document.getElementById('yesterday-dpa-box').innerHTML = `<div class="muted">${yd.note || '記録なし'}</div>`;
+        } else {
+          document.getElementById('yesterday-dpa-box').innerHTML = `
+            <div class="muted" style="margin-bottom:6px;">対象日: ${yd.date} (売り切れ ${yd.sold_out_count}/${yd.total_tracked})</div>
+            <table><thead><tr><th>アトラクション</th><th>価格</th><th>売り切れ時刻</th><th>状態</th></tr></thead><tbody>
+              ${yd.records.map(r => `<tr>
+                <td>${r.name_ja}</td>
+                <td>${r.price_jpy ? '¥' + r.price_jpy.toLocaleString() : '-'}</td>
+                <td><strong>${r.sold_out_time_hhmm || '売り切れなし'}</strong></td>
+                <td><span class="badge ${r.sold_out ? 'danger' : 'ok'}">${r.latest_state}</span></td>
+              </tr>`).join('')}
+            </tbody></table>`;
+        }
+      } catch (e) { document.getElementById('yesterday-dpa-box').textContent = '昨日のDPA記録取得に失敗しました'; }
+
+      // Live DPA
+      try {
+        const dpa = await (await fetch(`/api/v1/parks/${currentPark}/dpa`)).json();
+        document.getElementById('dpa-box').innerHTML = `
+          <table><thead><tr><th>アトラクション</th><th>価格</th><th>DPA状態</th></tr></thead><tbody>
+            ${dpa.items.map(i => `<tr>
+              <td>${i.name_ja}</td>
+              <td>${i.dpa.price_formatted || '-'}</td>
+              <td><span class="badge ${i.dpa.is_available ? 'ok' : 'danger'}">${i.dpa.state}</span></td>
+            </tr>`).join('')}
+          </tbody></table>`;
+      } catch (e) { document.getElementById('dpa-box').textContent = 'DPA状況の取得に失敗しました'; }
+
+      // Predictions
+      try {
+        const pred = await (await fetch(`/api/v1/parks/${currentPark}/predictions?top_n=8`)).json();
+        document.getElementById('pred-box').innerHTML = `
+          <div class="muted" style="margin-bottom:6px;">${pred.target_date} ${String(pred.target_hour_jst).padStart(2,'0')}:00 JST 予測</div>
+          <table><thead><tr><th>アトラクション</th><th>予想</th><th>レンジ</th><th>信頼度</th></tr></thead><tbody>
+            ${pred.predictions.map(p => `<tr>
+              <td>${p.name_ja}</td>
+              <td><strong>${p.predicted_wait_minutes}分</strong></td>
+              <td>${p.predicted_range_min}〜${p.predicted_range_max}分</td>
+              <td><span class="badge warn">${p.confidence}</span></td>
+            </tr>`).join('')}
+          </tbody></table>`;
+      } catch (e) { document.getElementById('pred-box').textContent = '予測の取得に失敗しました'; }
+
+      // Live wait times
+      try {
+        const wt = await (await fetch(`/api/v1/parks/${currentPark}/wait-times`)).json();
+        document.getElementById('wait-box').innerHTML = `
+          <div class="muted" style="margin-bottom:6px;">運営中: ${wt.operating_count} 施設 / 平均待ち時間: ${wt.average_wait_minutes ?? '-'} 分</div>
+          <table><thead><tr><th>アトラクション</th><th>待ち時間</th><th>ステータス</th><th>DPA</th></tr></thead><tbody>
+            ${wt.attractions.slice(0, 20).map(a => `<tr>
+              <td>${a.name_ja}</td>
+              <td><strong>${a.wait_minutes !== null ? a.wait_minutes + '分' : '-'}</strong></td>
+              <td><span class="badge ${a.status === 'OPERATING' ? 'ok' : 'warn'}">${a.status}</span></td>
+              <td>${a.dpa ? a.dpa.state : '-'}</td>
+            </tr>`).join('')}
+          </tbody></table>`;
+      } catch (e) { document.getElementById('wait-box').textContent = '待ち時間の取得に失敗しました'; }
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>

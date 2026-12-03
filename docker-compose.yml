@@ -1,0 +1,12 @@
+services:
+  disneyapi:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - DISNEYAPI_DB_PATH=/app/data/disneyapi.db
+      - DISNEYAPI_POLL_INTERVAL_SECONDS=300
+      - DISNEYAPI_ENABLE_SCHEDULER=true
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
