@@ -1,4 +1,4 @@
-"""Matplotlib PNG chart rendering for wait-time history and predictions."""
+"""Matplotlib PNG chart rendering for wait-time history, predictions, and weekday-hour heatmaps."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates  # noqa: E402
 import matplotlib.font_manager as fm  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
 
-from app.constants import JST  # noqa: E402
-from app.schemas import AttractionWaitSeries, HourlyPredictionPoint  # noqa: E402
+from app.constants import JST, WEEKDAY_JA_LABELS  # noqa: E402
+from app.schemas import AttractionWaitSeries, HourlyPredictionPoint, ParkHeatmapResponse  # noqa: E402
 
 _JP_FONT_CANDIDATES = [
     "Noto Sans CJK JP",
@@ -143,6 +144,66 @@ def render_prediction_curve_png(
         0.99,
         0.01,
         "Weather by Open-Meteo.com | Baseline/Live by ThemeParks.wiki | disneyapi",
+        ha="right",
+        fontsize=8,
+        color="#64748B",
+    )
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def render_heatmap_png(heatmap: ParkHeatmapResponse) -> bytes:
+    """Render a 7x13 (Mon-Sun x 09:00-21:00 JST) crowd heatmap PNG."""
+    matrix = np.zeros((7, 13), dtype=float)
+    for cell in heatmap.cells:
+        if 0 <= cell.weekday_index < 7 and 9 <= cell.hour_jst <= 21:
+            matrix[cell.weekday_index, cell.hour_jst - 9] = cell.avg_wait_minutes
+
+    fig, ax = plt.subplots(figsize=(11.0, 5.2), dpi=150)
+    fig.patch.set_facecolor("#FFFFFF")
+
+    im = ax.imshow(matrix, cmap="YlOrRd", aspect="auto")
+    cbar = fig.colorbar(im, ax=ax, pad=0.02)
+    cbar.set_label("平均待ち時間 (分)", fontsize=10)
+
+    ax.set_xticks(range(13))
+    ax.set_xticklabels([f"{h:02d}:00" for h in range(9, 22)], fontsize=9.2)
+    ax.set_yticks(range(7))
+    ax.set_yticklabels([f"{d}曜" for d in WEEKDAY_JA_LABELS], fontsize=10)
+
+    source_labels = {
+        "historical": "実測履歴ベース",
+        "hybrid": "実測履歴 + モデル補完",
+        "model_estimate": "モデル推定（履歴蓄積前）",
+    }
+    subtitle = source_labels.get(heatmap.data_source, heatmap.data_source)
+    ax.set_title(
+        f"{heatmap.park_name_ja} 曜日×時間帯 混雑ヒートマップ（{subtitle}）",
+        fontsize=13,
+        fontweight="bold",
+        pad=12,
+    )
+    ax.set_xlabel("時刻 (JST)", fontsize=10.5)
+    ax.set_ylabel("曜日", fontsize=10.5)
+
+    vmax = float(matrix.max()) if matrix.size else 1.0
+    vmin = float(matrix.min()) if matrix.size else 0.0
+    threshold = vmin + (vmax - vmin) * 0.58
+
+    for r in range(7):
+        for c in range(13):
+            val = matrix[r, c]
+            txt_color = "#FFFFFF" if val >= threshold else "#1E293B"
+            ax.text(c, r, f"{int(round(val))}", ha="center", va="center", color=txt_color, fontsize=8.8, fontweight="bold")
+
+    fig.text(
+        0.99,
+        0.01,
+        f"Samples: {heatmap.total_historical_samples} | Powered by ThemeParks.wiki | disneyapi",
         ha="right",
         fontsize=8,
         color="#64748B",

@@ -13,8 +13,10 @@ from fastapi.responses import FileResponse
 from app import __version__
 from app.config import Settings, get_settings
 from app.database import Database
-from app.routers import dpa, predictions, wait_times, weather
+from app.routers import alerts, dpa, insights, predictions, wait_times, weather
+from app.services.alerts import WebhookNotifier
 from app.services.collector import SnapshotCollector
+from app.services.crowd import CrowdAnalyzer
 from app.services.predictor import WaitTimePredictor
 from app.services.themeparks import ThemeParksClient
 from app.services.weather import WeatherClient
@@ -27,18 +29,22 @@ def create_app(
     *,
     themeparks_client: ThemeParksClient | None = None,
     weather_client: WeatherClient | None = None,
+    webhook_notifier: WebhookNotifier | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
     db = Database(cfg.db_path)
     tp = themeparks_client or ThemeParksClient(cfg)
     wc = weather_client or WeatherClient(cfg)
+    notifier = webhook_notifier or WebhookNotifier(db=db, settings=cfg)
     collector = SnapshotCollector(
         db=db,
         themeparks=tp,
         weather=wc,
+        notifier=notifier,
         poll_interval_seconds=cfg.poll_interval_seconds,
     )
     predictor = WaitTimePredictor(db=db, themeparks=tp, weather=wc)
+    crowd = CrowdAnalyzer(db=db, themeparks=tp)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -55,7 +61,9 @@ def create_app(
         description=(
             "東京ディズニーランド(TDL)・東京ディズニーシー(TDS)のリアルタイム待ち時間、"
             "待ち時間推移グラフ(PNG/JSON)、DPA販売状況、昨日のDPA売り切れ時間、"
-            "舞浜の天気予報、天気×過去履歴ベースの待ち時間予測を提供するREST API。"
+            "舞浜の天気予報、天気×履歴ベースの待ち時間予測、混雑度スコア＆狙い目ランキング、"
+            "開園時間・休止情報、シングルライダー比較、シス調検知＆Webhook通知、"
+            "曜日×時間帯ヒートマップを提供するREST API。"
         ),
         lifespan=lifespan,
     )
@@ -64,8 +72,10 @@ def create_app(
     app.state.db = db
     app.state.themeparks = tp
     app.state.weather = wc
+    app.state.notifier = notifier
     app.state.collector = collector
     app.state.predictor = predictor
+    app.state.crowd = crowd
 
     app.add_middleware(
         CORSMiddleware,
@@ -79,6 +89,8 @@ def create_app(
     app.include_router(dpa.router)
     app.include_router(weather.router)
     app.include_router(predictions.router)
+    app.include_router(insights.router)
+    app.include_router(alerts.router)
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:

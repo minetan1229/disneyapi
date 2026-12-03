@@ -9,6 +9,8 @@ JST = ZoneInfo("Asia/Tokyo")
 
 RESORT_ENTITY_ID = "faff60df-c766-4470-8adb-dee78e813f42"
 
+WEEKDAY_JA_LABELS: list[str] = ["月", "火", "水", "木", "金", "土", "日"]
+
 
 @dataclass(frozen=True)
 class ParkInfo:
@@ -146,6 +148,12 @@ OUTDOOR_ATTRACTIONS: set[str] = {
     "DisneySea Transit Steamer Line (Lost River Delta)",
 }
 
+# Known Tokyo Disney Resort Single Rider eligible attractions
+SINGLE_RIDER_ATTRACTIONS: set[str] = {
+    "Indiana Jones Adventure®: Temple of the Crystal Skull",
+    "Raging Spirits",
+}
+
 # Cold-start weekday midday baseline wait times (minutes) used when DB history is sparse
 BASELINE_PEAK_WAIT_MINUTES: dict[str, int] = {
     # TDL
@@ -186,7 +194,6 @@ BASELINE_PEAK_WAIT_MINUTES: dict[str, int] = {
 
 # WMO weather interpretation codes (Open-Meteo standard)
 WMO_WEATHER_CODES: dict[int, tuple[str, str, str]] = {
-    # code: (ja_label, en_label, severity)
     0: ("快晴", "Clear sky", "clear"),
     1: ("晴れ", "Mainly clear", "clear"),
     2: ("一部曇り", "Partly cloudy", "cloudy"),
@@ -224,6 +231,10 @@ def get_ja_name(name_en: str) -> str:
 
 def is_outdoor(name_en: str) -> bool:
     return name_en in OUTDOOR_ATTRACTIONS
+
+
+def is_single_rider_known(name_en: str) -> bool:
+    return name_en in SINGLE_RIDER_ATTRACTIONS
 
 
 def decode_wmo_code(code: int | None) -> tuple[str, str, str]:

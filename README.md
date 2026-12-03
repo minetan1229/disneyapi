@@ -1,31 +1,33 @@
 # disneyapi
 
-東京ディズニーランド（`tdl`）・東京ディズニーシー（`tds`）の **待ち時間・推移グラフ・DPA販売状況・昨日のDPA売り切れ時間・舞浜の天気・天気×履歴ベースの待ち時間予測** をシンプルに叩ける FastAPI 製 REST API です。
+東京ディズニーランド（`tdl`）・東京ディズニーシー（`tds`）の **待ち時間・推移グラフ・DPA販売状況・昨日のDPA売り切れ時間・舞浜の天気・待ち時間予測・混雑度スコア＆狙い目ランキング・営業時間＆休止情報・シングルライダー比較・シス調検知＆Webhook通知・曜日×時間帯ヒートマップ** をシンプルに叩ける FastAPI 製 REST API です。
 
 APIキー不要の公開データソース（[ThemeParks.wiki API](https://www.themeparks.wiki/api) / [Open-Meteo API](https://open-meteo.com/)）を利用し、起動中はバックグラウンドで5分ごとにSQLiteへ自動記録します。
 
-## 主な機能
+## 主なエンドポイント一覧
 
-- **リアルタイム待ち時間取得**: `GET /api/v1/parks/{park}/wait-times`
-- **待ち時間推移グラフ（JSON & PNG画像）**:
-  - `GET /api/v1/parks/{park}/wait-times/history`
-  - `GET /api/v1/parks/{park}/wait-times/graph.png`
-- **現在のDPA（ディズニー・プレミアアクセス）状況**: `GET /api/v1/parks/{park}/dpa`
-- **昨日のDPA売り切れ時間（なくなった時間）**:
-  - `GET /api/v1/dpa/sold-out/yesterday`（`?park=tdl` / `?park=tds` で絞込可能）
-  - `GET /api/v1/dpa/sold-out?date=YYYY-MM-DD`
-  - ポーリング時に `AVAILABLE` → `FINISHED` への遷移時刻（JST）および再販（キャンセル拾い）時刻を自動記録します。
-- **舞浜（TDR）の天気・予報・パーク影響判定**: `GET /api/v1/weather`
-- **天気・曜日・時間帯・過去履歴からの予想待ち時間（JSON & PNGグラフ）**:
-  - `GET /api/v1/parks/{park}/predictions`
-  - `GET /api/v1/parks/{park}/predictions/graph.png`
-- **簡易ダッシュボード & Swagger UI**:
-  - `http://localhost:8000/`（グラフ・DPA・天気・予測を一覧表示）
-  - `http://localhost:8000/docs`（Swagger UI）
+| カテゴリ | エンドポイント | 説明 |
+| --- | --- | --- |
+| 待ち時間 | `GET /api/v1/parks/{park}/wait-times` | 現在の待ち時間一覧（並び替え・運営中絞込） |
+| グラフ | `GET /api/v1/parks/{park}/wait-times/history` | 指定日の待ち時間時系列JSON |
+| グラフ | `GET /api/v1/parks/{park}/wait-times/graph.png` | 待ち時間推移グラフPNG |
+| DPA | `GET /api/v1/parks/{park}/dpa` | 現在のDPA販売状況・価格 |
+| DPA | `GET /api/v1/dpa/sold-out/yesterday` | 昨日のDPA売り切れ時間（なくなった時間） |
+| DPA | `GET /api/v1/dpa/sold-out?date=YYYY-MM-DD` | 指定日のDPA売り切れ時間 |
+| 天気 | `GET /api/v1/weather?days=3` | 舞浜（TDR）の現在天気・時間別/週間予報・パーク影響判定 |
+| 予測 | `GET /api/v1/parks/{park}/predictions` | 天気・曜日・時間帯・履歴から予想される待ち時間 |
+| 予測 | `GET /api/v1/parks/{park}/predictions/graph.png` | 予想待ち時間カーブPNG |
+| 混雑度 | `GET /api/v1/parks/{park}/crowd` | パーク混雑度スコア（0〜100）＆今が狙い目ランキング |
+| 営業・休止 | `GET /api/v1/parks/{park}/schedule` | 開園・閉園時間（短縮営業検知）、ショー時刻、休止/シス調一覧 |
+| シングルライダー | `GET /api/v1/parks/{park}/single-rider` | シングルライダーと通常スタンバイの待ち時間差比較 |
+| シス調履歴 | `GET /api/v1/parks/{park}/status/changes` | `OPERATING` ⇄ `DOWN` の履歴と現在の停止中一覧 |
+| ヒートマップ | `GET /api/v1/parks/{park}/heatmap` | 曜日×時間帯の混雑ヒートマップJSON＆狙い目時間帯トップ5 |
+| ヒートマップ | `GET /api/v1/parks/{park}/heatmap.png` | 曜日×時間帯ヒートマップPNG画像 |
+| Webhook通知 | `POST /api/v1/alerts/rules` / `GET` / `DELETE` | シス調・再開・待ち時間低下・DPA再販のDiscord/Slack通知ルール管理 |
+| Webhook確認 | `POST /api/v1/alerts/test` / `GET /api/v1/alerts/history` | Webhookテスト送信＆通知送信履歴 |
+| 手動同期 | `POST /api/v1/collector/sync` | 最新データを今すぐ収集してDB保存＋アラート評価 |
 
 ## クイックスタート
-
-### 1. ローカル起動（Python 3.11+）
 
 ```bash
 python3 -m venv .venv
@@ -34,60 +36,48 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-### 2. Docker で常時起動（昨日のDPA売り切れ時刻を記録したい場合に推奨）
+または Docker で常時起動：
 
 ```bash
 docker compose up -d --build
 ```
 
-### 3. すぐにグラフや「昨日のDPA売り切れ時間」を試したい場合（任意）
-
-起動直後は前日の収集ログが空のため、動作確認用にサンプル履歴を投入できます：
-
-```bash
-python3 scripts/seed_demo.py --db data/disneyapi.db
-```
+- ダッシュボードUI: `http://localhost:8000/`
+- Swagger API Docs: `http://localhost:8000/docs`
 
 ## API 使用例（`curl`）
 
 ```bash
-# 東京ディズニーランドの現在の待ち時間（運営中のみ・長い順）
-curl "http://localhost:8000/api/v1/parks/tdl/wait-times?operating_only=true"
-
-# 東京ディズニーシーの現在のDPA状況
-curl "http://localhost:8000/api/v1/parks/tds/dpa"
-
-# 昨日のDPA売り切れ時間（両パーク）
-curl "http://localhost:8000/api/v1/dpa/sold-out/yesterday"
-
 # 昨日のDPA売り切れ時間（TDSのみ）
 curl "http://localhost:8000/api/v1/dpa/sold-out/yesterday?park=tds"
 
-# 舞浜の天気・予報（3日分）
-curl "http://localhost:8000/api/v1/weather?days=3"
+# パーク混雑度スコア(0-100)＆今が狙い目ランキング
+curl "http://localhost:8000/api/v1/parks/tdl/crowd"
 
-# 本日13時の予想待ち時間（天気・曜日補正込み）
-curl "http://localhost:8000/api/v1/parks/tds/predictions?hour=13&top_n=10"
+# 開園・閉園時間（短縮営業検知）と休止(リハブ)一覧
+curl "http://localhost:8000/api/v1/parks/tdl/schedule?days=7"
 
-# 待ち時間推移グラフをPNG保存
-curl -o wait_graph.png "http://localhost:8000/api/v1/parks/tdl/wait-times/graph.png?top_n=6"
+# シングルライダー待ち時間比較（TDS）
+curl "http://localhost:8000/api/v1/parks/tds/single-rider"
 
-# 予想待ち時間カーブをPNG保存
-curl -o pred_graph.png "http://localhost:8000/api/v1/parks/tds/predictions/graph.png?top_n=5"
+# シス調・再開の履歴
+curl "http://localhost:8000/api/v1/parks/tds/status/changes"
 
-# 今すぐ最新データを手動収集してSQLiteに保存
-curl -X POST "http://localhost:8000/api/v1/collector/sync"
+# 曜日×時間帯ヒートマップをPNG保存
+curl -o heatmap_tds.png "http://localhost:8000/api/v1/parks/tds/heatmap.png"
+
+# Discordへシス調アラートを登録
+curl -X POST "http://localhost:8000/api/v1/alerts/rules" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "TDSシス調通知",
+    "park_code": "tds",
+    "rule_type": "down_alert",
+    "webhook_url": "https://discord.com/api/webhooks/...",
+    "webhook_type": "discord",
+    "cooldown_minutes": 15
+  }'
 ```
-
-## 環境変数
-
-| 変数名 | デフォルト値 | 説明 |
-| --- | --- | --- |
-| `DISNEYAPI_DB_PATH` | `data/disneyapi.db` | SQLite保存先 |
-| `DISNEYAPI_POLL_INTERVAL_SECONDS` | `300` | バックグラウンド収集間隔（秒） |
-| `DISNEYAPI_ENABLE_SCHEDULER` | `true` | 起動時の自動ポーリング有効/無効 |
-| `DISNEYAPI_CACHE_TTL_SECONDS` | `60` | ライブ待ち時間APIキャッシュ秒数 |
-| `DISNEYAPI_WEATHER_CACHE_TTL_SECONDS` | `600` | 天気APIキャッシュ秒数 |
 
 ## テスト実行
 
@@ -95,18 +85,7 @@ curl -X POST "http://localhost:8000/api/v1/collector/sync"
 pytest -v
 ```
 
-## GitHub への反映方法
-
-```bash
-git init
-git add .
-git commit -m "feat: implement disneyapi (wait times, graphs, DPA sold-out tracking, weather, predictions)"
-git branch -M main
-git remote add origin https://github.com/minetan1229/disneyapi.git
-git push -u origin main
-```
-
 ## クレジット・データ出典
 
-- 待ち時間・DPA情報: Powered by [ThemeParks.wiki](https://www.themeparks.wiki/api)
+- 待ち時間・DPA・営業スケジュール: Powered by [ThemeParks.wiki](https://www.themeparks.wiki/api)
 - 天気・予報情報: Weather data by [Open-Meteo.com](https://open-meteo.com/)

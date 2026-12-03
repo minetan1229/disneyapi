@@ -1,6 +1,8 @@
-"""Pydantic v2 response schemas for disneyapi."""
+"""Pydantic v2 response & request schemas for disneyapi."""
 
 from __future__ import annotations
+
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -214,4 +216,207 @@ class SyncResultResponse(BaseModel):
     parks_synced: list[str]
     wait_snapshots_saved: int
     dpa_observations_saved: int
+    status_transitions_detected: int = 0
+    alerts_dispatched: int = 0
     weather_saved: bool
+
+
+# --- Schedule, Shows & Refurbishments ---
+
+
+class ParkOperatingHours(BaseModel):
+    date: str
+    schedule_type: str
+    opening_time_jst: str | None = None
+    closing_time_jst: str | None = None
+    opening_hhmm: str | None = None
+    closing_hhmm: str | None = None
+    early_close_notice: bool = False
+
+
+class ShowtimeItem(BaseModel):
+    show_id: str
+    name_en: str
+    name_ja: str
+    status: str
+    showtimes_jst: list[str]
+
+
+class RefurbishmentItem(BaseModel):
+    attraction_id: str
+    name_en: str
+    name_ja: str
+    status: str
+    last_updated: str | None = None
+
+
+class ParkScheduleResponse(BaseModel):
+    park_code: str
+    park_name_ja: str
+    fetched_at_jst: str
+    today_hours: ParkOperatingHours | None = None
+    upcoming_hours: list[ParkOperatingHours]
+    shows: list[ShowtimeItem]
+    down_attractions: list[RefurbishmentItem]
+    refurbishment_attractions: list[RefurbishmentItem]
+    closed_attractions: list[RefurbishmentItem]
+    attribution: str = "Powered by ThemeParks.wiki"
+
+
+# --- Crowd Score & Bargain Ranking ---
+
+
+class BargainAttractionItem(BaseModel):
+    attraction_id: str
+    name_en: str
+    name_ja: str
+    current_wait_minutes: int
+    expected_wait_minutes: int
+    savings_minutes: int
+    discount_pct: float
+    recommendation_ja: str
+
+
+class ParkCrowdResponse(BaseModel):
+    park_code: str
+    park_name_ja: str
+    evaluated_at_jst: str
+    crowd_score: int = Field(..., ge=0, le=100, description="0(ガラガラ)〜100(大混雑)")
+    crowd_level_ja: str
+    operating_count: int
+    down_count: int
+    average_wait_minutes: float | None = None
+    expected_average_wait_minutes: float
+    bargain_attractions: list[BargainAttractionItem]
+    summary_ja: str
+    attribution: str = "Powered by ThemeParks.wiki"
+
+
+# --- Single Rider Comparison ---
+
+
+class SingleRiderItem(BaseModel):
+    attraction_id: str
+    name_en: str
+    name_ja: str
+    status: str
+    standby_wait_minutes: int | None = None
+    single_rider_wait_minutes: int | None = None
+    single_rider_active: bool
+    time_saved_minutes: int | None = None
+    note_ja: str
+
+
+class ParkSingleRiderResponse(BaseModel):
+    park_code: str
+    park_name_ja: str
+    fetched_at_jst: str
+    eligible_count: int
+    active_count: int
+    items: list[SingleRiderItem]
+    attribution: str = "Powered by ThemeParks.wiki"
+
+
+# --- Status Changes (Downtime / Reopen) ---
+
+
+class StatusTransitionItem(BaseModel):
+    recorded_at_jst: str
+    time_hhmm: str
+    attraction_id: str
+    name_en: str
+    name_ja: str
+    previous_status: str
+    new_status: str
+    downtime_minutes: int | None = None
+    summary_ja: str
+
+
+class ParkStatusChangesResponse(BaseModel):
+    park_code: str
+    park_name_ja: str
+    date: str | None = None
+    currently_down: list[RefurbishmentItem]
+    transitions: list[StatusTransitionItem]
+
+
+# --- Webhook Alert Rules ---
+
+
+class AlertRuleCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    park_code: Literal["tdl", "tds", "all"] = "all"
+    rule_type: Literal["down_alert", "reopen_alert", "wait_below", "dpa_reappear"]
+    attraction_id: str | None = Field(None, description="特定アトラクションID（省略時はパーク全体）")
+    threshold_minutes: int | None = Field(None, ge=5, le=240, description="wait_below時のしきい値（分）")
+    webhook_url: str = Field(..., min_length=8, description="Discord / Slack / 汎用Webhook URL")
+    webhook_type: Literal["generic", "discord", "slack"] = "discord"
+    cooldown_minutes: int = Field(30, ge=1, le=1440)
+
+
+class AlertRuleResponse(BaseModel):
+    id: int
+    name: str
+    park_code: str
+    rule_type: str
+    attraction_id: str | None = None
+    threshold_minutes: int | None = None
+    webhook_url: str
+    webhook_type: str
+    cooldown_minutes: int
+    enabled: bool
+    last_triggered_at: str | None = None
+    created_at: str
+
+
+class AlertDeliveryResponse(BaseModel):
+    id: int
+    rule_id: int | None = None
+    park_code: str
+    attraction_id: str | None = None
+    event_type: str
+    message: str
+    status_code: int | None = None
+    success: bool
+    delivered_at: str
+
+
+class WebhookTestRequest(BaseModel):
+    webhook_url: str = Field(..., min_length=8)
+    webhook_type: Literal["generic", "discord", "slack"] = "discord"
+    message: str = "DisneyAPI テスト通知: Webhook連携が正常に動作しています。"
+
+
+class WebhookTestResponse(BaseModel):
+    success: bool
+    status_code: int | None = None
+    detail: str
+
+
+# --- Weekday x Hour Heatmap ---
+
+
+class HeatmapCell(BaseModel):
+    weekday_index: int
+    weekday_ja: str
+    hour_jst: int
+    avg_wait_minutes: float
+    sample_count: int
+    is_estimated: bool
+
+
+class HeatmapBestWindow(BaseModel):
+    weekday_ja: str
+    hour_jst: int
+    time_label: str
+    avg_wait_minutes: float
+
+
+class ParkHeatmapResponse(BaseModel):
+    park_code: str
+    park_name_ja: str
+    attraction_id: str | None = None
+    data_source: Literal["historical", "hybrid", "model_estimate"]
+    total_historical_samples: int
+    best_windows: list[HeatmapBestWindow]
+    cells: list[HeatmapCell]

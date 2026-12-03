@@ -1,4 +1,4 @@
-"""Periodic collector for wait-time history, DPA sold-out transitions, and weather."""
+"""Periodic collector for wait-time history, DPA sold-out transitions, status events, and webhook alerts."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Iterable
 from app.constants import JST, PARKS
 from app.database import Database, to_jst_date_str
 from app.schemas import SyncResultResponse
+from app.services.alerts import WebhookNotifier
 from app.services.themeparks import ThemeParksClient
 from app.services.weather import WeatherClient
 
@@ -17,18 +18,20 @@ logger = logging.getLogger(__name__)
 
 
 class SnapshotCollector:
-    """Collects live data from ThemeParks.wiki and Open-Meteo and persists it to SQLite."""
+    """Collects live data from ThemeParks.wiki and Open-Meteo, persists it, and dispatches alerts."""
 
     def __init__(
         self,
         db: Database,
         themeparks: ThemeParksClient,
         weather: WeatherClient,
+        notifier: WebhookNotifier | None = None,
         poll_interval_seconds: int = 300,
     ) -> None:
         self.db = db
         self.themeparks = themeparks
         self.weather = weather
+        self.notifier = notifier
         self.poll_interval_seconds = max(30, poll_interval_seconds)
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -75,6 +78,8 @@ class SnapshotCollector:
 
         wait_total = 0
         dpa_total = 0
+        status_transitions_total = 0
+        alerts_total = 0
         synced_parks: list[str] = []
 
         for park_code in target_parks:
@@ -102,6 +107,21 @@ class SnapshotCollector:
             ]
             wait_total += self.db.insert_wait_snapshots(wait_rows)
 
+            status_events = self.db.record_status_transitions(
+                park_code=park_code,
+                business_date=business_date,
+                recorded_at=recorded_at,
+                observations=[
+                    {
+                        "attraction_id": item.attraction_id,
+                        "attraction_name": item.name_en,
+                        "status": item.status,
+                    }
+                    for item in items
+                ],
+            )
+            status_transitions_total += len(status_events)
+
             dpa_obs = [
                 {
                     "attraction_id": item.attraction_id,
@@ -114,12 +134,23 @@ class SnapshotCollector:
                 for item in items
                 if item.dpa is not None
             ]
-            dpa_total += self.db.record_dpa_observations(
+            saved_dpa, dpa_reappeared = self.db.record_dpa_observations(
                 park_code=park_code,
                 business_date=business_date,
                 recorded_at=recorded_at,
                 observations=dpa_obs,
             )
+            dpa_total += saved_dpa
+
+            if self.notifier is not None:
+                alerts_total += await self.notifier.evaluate_and_notify(
+                    park_code=park_code,
+                    recorded_at=recorded_at,
+                    attractions=items,
+                    status_events=status_events,
+                    dpa_reappeared=dpa_reappeared,
+                )
+
             synced_parks.append(park_code)
 
         return SyncResultResponse(
@@ -128,6 +159,8 @@ class SnapshotCollector:
             parks_synced=synced_parks,
             wait_snapshots_saved=wait_total,
             dpa_observations_saved=dpa_total,
+            status_transitions_detected=status_transitions_total,
+            alerts_dispatched=alerts_total,
             weather_saved=weather_saved,
         )
 
